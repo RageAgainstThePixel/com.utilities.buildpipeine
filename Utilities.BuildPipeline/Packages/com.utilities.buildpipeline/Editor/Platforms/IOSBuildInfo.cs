@@ -17,13 +17,6 @@ namespace Utilities.Editor.BuildPipeline
             if (EditorUserBuildSettings.activeBuildTarget != BuildTarget) { return; }
 #if PLATFORM_IOS
             var projectPath = FindXcodeProject(report.summary.outputPath);
-
-            if (string.IsNullOrEmpty(projectPath))
-            {
-                UnityEngine.Debug.LogWarning($"No Xcode project found in {report.summary.outputPath}, skipping the Xcode project settings.");
-                return;
-            }
-
             var pbxProject = new UnityEditor.iOS.Xcode.PBXProject();
             pbxProject.ReadFromFile(projectPath);
 #if UNITY_2019_3_OR_NEWER
@@ -48,28 +41,45 @@ namespace Utilities.Editor.BuildPipeline
 #endif // PLATFORM_IOS
         }
 
+#if PLATFORM_IOS
         /// <summary>
         /// The project.pbxproj of the Xcode project a build wrote. Unity 7000 names the project after the product
-        /// instead of Unity-iPhone, so the one project in the output folder is used when Unity-iPhone is not there.
+        /// instead of Unity-iPhone. The pick is Unity-iPhone, then the product name, then the first other project by name.
         /// </summary>
+        /// <exception cref="UnityEditor.Build.BuildFailedException">The output path holds no Xcode project.</exception>
         private static string FindXcodeProject(string outputPath)
         {
-            var legacyPath = System.IO.Path.Combine(outputPath, "Unity-iPhone.xcodeproj", "project.pbxproj");
+            var candidates = new System.Collections.Generic.List<string> { "Unity-iPhone.xcodeproj", $"{PlayerSettings.productName}.xcodeproj" };
 
-            if (System.IO.File.Exists(legacyPath)) { return legacyPath; }
-            if (!System.IO.Directory.Exists(outputPath)) { return null; }
-
-            foreach (var xcodeProject in System.IO.Directory.GetDirectories(outputPath, "*.xcodeproj"))
+            if (System.IO.Directory.Exists(outputPath))
             {
-                // CocoaPods writes Pods.xcodeproj next to the Unity project
-                if (System.IO.Path.GetFileName(xcodeProject) == "Pods.xcodeproj") { continue; }
+                var others = new System.Collections.Generic.List<string>();
 
-                var projectPath = System.IO.Path.Combine(xcodeProject, "project.pbxproj");
+                foreach (var xcodeProject in System.IO.Directory.GetDirectories(outputPath, "*.xcodeproj"))
+                {
+                    var name = System.IO.Path.GetFileName(xcodeProject);
 
-                if (System.IO.File.Exists(projectPath)) { return projectPath; }
+                    // CocoaPods writes Pods.xcodeproj next to the Unity project
+                    if (name != "Pods.xcodeproj") { others.Add(name); }
+                }
+
+                others.Sort(System.StringComparer.Ordinal);
+                candidates.AddRange(others);
             }
 
-            return null;
+            foreach (var candidate in candidates)
+            {
+                var projectPath = System.IO.Path.Combine(outputPath, candidate, "project.pbxproj");
+
+                if (System.IO.File.Exists(projectPath))
+                {
+                    UnityEngine.Debug.Log($"Using Xcode project {projectPath}");
+                    return projectPath;
+                }
+            }
+
+            throw new UnityEditor.Build.BuildFailedException($"No Xcode project found in {outputPath}");
         }
+#endif // PLATFORM_IOS
     }
 }
